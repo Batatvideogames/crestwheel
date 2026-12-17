@@ -80,7 +80,7 @@ namespace CrestWheel
     {
         public const string PluginGuid = "moriko.silksong.crestwheel";
         public const string PluginName = "Crest Wheel";
-        public const string PluginVersion = "1.1.3";
+        public const string PluginVersion = "1.1.4";
 
         private const float OpeningAnimationDuration = 0.25f;
 

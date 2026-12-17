@@ -15,6 +15,7 @@ namespace CrestWheel
 
         private bool initialized;
         private bool randomizerDetected;
+        private BepInEx.BaseUnityPlugin randomizerPlugin;
         private bool available;
         private bool initializationWarningLogged;
         private bool invocationWarningLogged;
@@ -37,6 +38,9 @@ namespace CrestWheel
             this.log = log;
         }
 
+        private bool RandomizerActive => randomizerDetected &&
+            (randomizerPlugin == null || randomizerPlugin.enabled);
+
         internal void RefreshSnapshot()
         {
             EnsureInitialized();
@@ -45,7 +49,7 @@ namespace CrestWheel
             snapshotCrestsRandomized = false;
             snapshotReceivedItems.Clear();
 
-            if (!available)
+            if (!available || !RandomizerActive)
             {
                 return;
             }
@@ -108,7 +112,7 @@ namespace CrestWheel
                 return true;
             }
 
-            if (randomizerDetected &&
+            if (RandomizerActive &&
                 (!available || !snapshotStateKnown))
             {
                 // Keep randomized crests locked if we can't check ownership
@@ -126,7 +130,7 @@ namespace CrestWheel
         internal bool IsSwitchBlocked()
         {
             EnsureInitialized();
-            if (!available || cursedCrestActiveProperty == null)
+            if (!RandomizerActive || !available || cursedCrestActiveProperty == null)
             {
                 return false;
             }
@@ -145,7 +149,7 @@ namespace CrestWheel
         internal void AfterCrestEquipped()
         {
             EnsureInitialized();
-            if (!randomizerDetected ||
+            if (!RandomizerActive ||
                 removeUnreceivedSilkspearMethod == null)
             {
                 return;
@@ -186,6 +190,7 @@ namespace CrestWheel
             }
 
             initialized = true;
+            randomizerPlugin = pluginInfo.Instance;
 
             try
             {
