@@ -87,8 +87,27 @@ namespace CrestWheel
         internal static CrestWheelPlugin Instance { get; private set; }
         internal static ManualLogSource Log { get; private set; }
 
-        // Clockwise from the top, with all Hunter upgrades in the same slot
-        private static readonly string[] FixedCrestSlotNames =
+        /// <summary>
+        /// Adds the ability to add modded crest to the wheel, after the vanilla crests. 
+        /// </summary>
+        /// <param name="crestName">The crest's name (ToolCrest.name)</param>
+        public static void RegisterCrest(string crestName)
+        {
+            if (string.IsNullOrEmpty(crestName) ||
+                GetFixedCrestSlotIndex(crestName) >= 0)
+            {
+                return;
+            }
+
+            string[] names = new string[FixedCrestSlotNames.Length + 1];
+            FixedCrestSlotNames.CopyTo(names, 0);
+            names[names.Length - 1] = crestName;
+            FixedCrestSlotNames = names;
+        }
+
+        // Clockwise from the top, with all Hunter upgrades in the same slot.
+        // Crests registered by other mods are added to the end
+        private static string[] FixedCrestSlotNames =
         {
             "Hunter",
             "Wanderer",
@@ -147,6 +166,9 @@ namespace CrestWheel
         private bool isOpen;
         private bool isActivationPending;
         private bool hasAimed;
+        private Vector2 lastDigitalDirection;
+        private int lastDigitalIndex = -1;
+        private int lastDigitalTurn;
         private int selectedIndex;
         private int equippedIndex;
         private float openProgress;
@@ -657,6 +679,9 @@ namespace CrestWheel
 
                 selectedIndex = equippedIndex;
                 hasAimed = false;
+                lastDigitalDirection = Vector2.zero;
+                lastDigitalIndex = -1;
+                lastDigitalTurn = 0;
                 openProgress = 0f;
 
                 blockedHero = HeroController.instance;
@@ -699,6 +724,7 @@ namespace CrestWheel
             float deadzone = Mathf.Clamp(deadzoneConfig.Value, 0.15f, 0.90f);
             if (input.sqrMagnitude < deadzone * deadzone || entries.Count == 0)
             {
+                lastDigitalDirection = Vector2.zero;
                 if (hasAimed)
                 {
                     hasAimed = false;
@@ -719,6 +745,18 @@ namespace CrestWheel
                 clockwiseFromTop / (360f / entries.Count)
             ) % entries.Count;
 
+            if (entries.Count > 8 && IsDigitalSelectionInput())
+            {
+                if (!TrySelectDigitalSlot(input, ref index))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                lastDigitalDirection = Vector2.zero;
+            }
+
             bool changed = index != selectedIndex || !hasAimed;
             selectedIndex = index;
             hasAimed = true;
@@ -727,6 +765,150 @@ namespace CrestWheel
             {
                 view?.SetSelection(selectedIndex, equippedIndex, true);
             }
+        }
+
+        // Keyboard and d-pad only have 8 directions, so with more than 8 crests, the logic is altered. 
+        // Now moving to the next direction around via key presses, moves one slot at a time. (down to down+left)
+        private bool TrySelectDigitalSlot(Vector2 input, ref int index)
+        {
+            Vector2 direction = new Vector2(
+                DigitalAxis(input.x),
+                DigitalAxis(input.y)
+            );
+            Vector2 previous = lastDigitalDirection;
+            lastDigitalDirection = direction;
+
+            if (direction == previous)
+            {
+                // If you still hold the button, you stay on the slot that was picked.
+                if (hasAimed && lastDigitalIndex >= 0)
+                {
+                    index = lastDigitalIndex;
+                }
+                return true;
+            }
+
+            float angle = DirectionAngle(direction);
+            float turn = previous == Vector2.zero
+                ? 0f
+                : Mathf.DeltaAngle(DirectionAngle(previous), angle);
+
+            if (turn == 0f || Mathf.Abs(turn) > 45.01f)
+            {
+                // A new button press, moves them to the next nearest crest so movement is smooth.
+                if (index == lastDigitalIndex)
+                {
+                    index = NextNearestSlot(angle, index);
+                }
+                lastDigitalTurn = 0;
+            }
+            else
+            {
+                int turnSign = turn > 0f ? 1 : -1;
+
+                // Letting go of one key causes it to go back to the direction which the other key is being held.
+                if (IsReleasingDiagonal(previous, direction) &&
+                    turnSign != lastDigitalTurn)
+                {
+                    return false;
+                }
+
+                // Step one slot towards the nearest slot to the new direction
+                int current = lastDigitalIndex >= 0
+                    ? lastDigitalIndex
+                    : selectedIndex;
+                int steps = ShortestSlotSteps(current, index);
+                if (Mathf.Abs(steps) > 1)
+                {
+                    index = (current + (steps > 0 ? 1 : -1) + entries.Count) %
+                            entries.Count;
+                }
+                lastDigitalTurn = turnSign;
+            }
+
+            lastDigitalIndex = index;
+            return true;
+        }
+
+        private int ShortestSlotSteps(int from, int to)
+        {
+            int steps = ((to - from) % entries.Count + entries.Count) %
+                        entries.Count;
+            if (steps > entries.Count / 2)
+            {
+                steps -= entries.Count;
+            }
+            return steps;
+        }
+
+        private bool IsDigitalSelectionInput()
+        {
+            if (GetKeyboardSelectionInput().sqrMagnitude > 0f)
+            {
+                return true;
+            }
+
+            return controllerSelectionInputConfig != null &&
+                   controllerSelectionInputConfig.Value ==
+                   ControllerSelectionInput.DPad;
+        }
+
+        private static float DigitalAxis(float value)
+        {
+            if (value > 0.3f)
+            {
+                return 1f;
+            }
+
+            if (value < -0.3f)
+            {
+                return -1f;
+            }
+
+            return 0f;
+        }
+
+        private static bool IsReleasingDiagonal(Vector2 previous, Vector2 current)
+        {
+            if (previous.x == 0f || previous.y == 0f)
+            {
+                return false;
+            }
+
+            return current == new Vector2(previous.x, 0f) ||
+                   current == new Vector2(0f, previous.y);
+        }
+
+        private static float DirectionAngle(Vector2 direction)
+        {
+            return Mathf.Repeat(
+                90f - Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg,
+                360f
+            );
+        }
+
+        // The slot closest to an angle other than the given one, is where the direction the wheel moves.
+        private int NextNearestSlot(float angle, int skip)
+        {
+            float step = 360f / entries.Count;
+            int best = skip;
+            float bestDistance = float.MaxValue;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (i == skip)
+                {
+                    continue;
+                }
+
+                float distance = Mathf.Abs(Mathf.DeltaAngle(angle, i * step));
+                if (distance < bestDistance - 0.01f)
+                {
+                    best = i;
+                    bestDistance = distance;
+                }
+            }
+
+            return best;
         }
 
         private void ConfirmSelection()
